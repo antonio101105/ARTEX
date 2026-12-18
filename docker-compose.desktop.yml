@@ -40,6 +40,42 @@ services:
       - keys:/app/keys
       - skills:/app/skills
 
+  # The runner MUST read and write the very same task directories as the server.
+  # The base file binds the host ./data/tasks and ./data/egress-audit here, but the
+  # server above now keeps them inside the `data` volume, so the two services end up
+  # looking at different storage: the server creates tasks/<id>/<agent> in the volume
+  # while the runner bind-mounts the (empty) host directory into every worker. The
+  # worker's WorkingDir /workspace/<agent> then does not exist and the Docker daemon
+  # refuses to start the process, so EVERY agent command dies before its shell runs:
+  #   OCI runtime exec failed: chdir to cwd ("/workspace/main") ... no such file or
+  #   directory  [exit code 127]
+  # The agent cannot recover from that -- even its own `mkdir -p /workspace/main`
+  # needs the missing directory to chdir into first -- so the task spins on an
+  # identical command until its token budget runs out.
+  #
+  # Overriding both mounts by container path (the merge key) replaces the host binds
+  # with subpaths of the same `data` volume, so server and runner share one storage
+  # again. The docker.sock bind from the base file has a different target and is
+  # inherited unchanged. `subpath` needs Docker Engine 25+; this overlay already
+  # requires Docker Desktop, which ships a newer engine.
+  #
+  # The runner hands the daemon a HOST path for each worker's /workspace bind, and it
+  # can no longer read that path off its own mounts (a volume Source is not a host
+  # path), so ARTEX_HOST_WORKSPACE_ROOT and ARTEX_HOST_AUDIT_ROOT in .env must name
+  # the volume's real directory inside the Docker VM.
+  artex-runner:
+    volumes:
+      - type: volume
+        source: data
+        target: /app/data/tasks
+        volume:
+          subpath: tasks
+      - type: volume
+        source: data
+        target: /app/data/egress-audit
+        volume:
+          subpath: egress-audit
+
 volumes:
   data:
   keys:
