@@ -233,6 +233,24 @@ These serve as the fallback; there is no separate default.css file. */
 
 html {
   overscroll-behavior: none;
+  /* Oscuro desde el primer fotograma: el CSS llega antes que el JavaScript, así que
+     una pestaña nueva nunca pinta blanco mientras arranca la aplicación. Si las
+     preferencias piden el modo claro, la regla de debajo lo devuelve a blanco. */
+  color-scheme: dark;
+  background-color: oklch(0.145 0 0);
+}
+
+html[data-theme-mode="light"] {
+  color-scheme: light;
+  background-color: oklch(1 0 0);
+}
+
+/* Los informes se imprimen sobre blanco, no sobre el fondo oscuro de pantalla. */
+@media print {
+  html {
+    color-scheme: light;
+    background-color: #fff;
+  }
 }
 
 .disable-transitions * {

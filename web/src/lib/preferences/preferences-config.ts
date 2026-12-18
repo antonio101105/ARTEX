@@ -66,7 +66,8 @@ type PreferencePersistenceConfig = {
  * Default preference values on first load.
  */
 export const PREFERENCE_DEFAULTS: PreferenceValueMap = {
-  theme_mode: "light",
+  // Oscuro por defecto: una pestaña nueva nunca debe dar un fogonazo blanco.
+  theme_mode: "dark",
   theme_preset: "default",
   font: "geist",
   content_layout: "full-width",

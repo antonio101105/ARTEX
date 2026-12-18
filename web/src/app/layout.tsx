@@ -21,9 +21,14 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   const { theme_mode, theme_preset, content_layout, navbar_style, sidebar_variant, sidebar_collapsible, font } =
     PREFERENCE_DEFAULTS;
+  // El HTML ya sale del servidor en oscuro cuando ese es el valor por defecto, así
+  // que el primer fotograma nunca es blanco. Si la cookie del navegador dice otra
+  // cosa, ThemeBootScript lo corrige en <head>, antes de que se pinte nada.
   return (
     <html
       lang="en"
+      className={theme_mode === "dark" ? "dark" : undefined}
+      style={{ colorScheme: theme_mode === "dark" ? "dark" : "light" }}
       data-theme-mode={theme_mode}
       data-theme-preset={theme_preset}
       data-content-layout={content_layout}
