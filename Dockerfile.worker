@@ -2,6 +2,18 @@
 # Runs as uid/gid 10001, read-only rootfs, cap_drop ALL, no-new-privileges,
 # mounted ONLY with /app/data/tasks/<id>:/workspace:rw and connected ONLY to
 # the per-task internal network artex-task-<id>.
+
+# Agent shell commands run HERE, not in the panel container, so a tool missing from
+# this image is a tool the agent cannot use -- it only finds out at runtime, with a
+# "command not found" that costs it a turn. nuclei, sqlmap and hydra are taken from
+# the already-built panel image rather than re-fetched: the main Dockerfile pins and
+# checksum-verifies those downloads, and copying the result keeps both images on the
+# very same versions instead of duplicating ~60 lines of pinned fetches that could
+# drift apart. The panel image must therefore be built first; `docker compose build`
+# does that in order. Override TOOLS_IMAGE to build against a published tag.
+ARG TOOLS_IMAGE=artex:local
+FROM ${TOOLS_IMAGE} AS paneltools
+
 FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS wrap-build
 WORKDIR /src
 ARG TARGETOS=linux
@@ -56,7 +68,7 @@ ARG ANDROID_PLATFORM_TOOLS_SHA256=214548146cadb2ca3508143d8a1d4be4c59de5bb837253
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-      bash ca-certificates curl dnsutils git iputils-ping jq netcat-openbsd \
+      bash ca-certificates curl dnsutils git hydra iputils-ping jq netcat-openbsd \
       nmap openssh-client perl python3 procps tmux; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 10001 exec; \
@@ -114,6 +126,36 @@ COPY --from=wrap-build /out/ffuf /usr/local/bin/ffuf
 RUN chmod 0755 /usr/local/bin/ffuf
 COPY wordlists/ /opt/wordlists/
 RUN chmod -R a+rX /opt/wordlists
+
+# nuclei, its baked template set and the pinned sqlmap checkout, from the panel image
+# (see TOOLS_IMAGE at the top). hydra comes from apt above: it links against libssh,
+# libssl and friends, so copying its binary across images would be fragile, while
+# nuclei is a static Go binary and sqlmap is plain Python.
+COPY --from=paneltools /usr/local/bin/nuclei /usr/local/bin/nuclei
+COPY --from=paneltools /opt/sqlmap /opt/sqlmap
+COPY --from=paneltools /opt/nuclei-templates /opt/nuclei-templates
+# Same two variables the panel sets: resolve the baked set whatever HOME is, and never
+# run the routine template update, which would rewrite the pinned tree -- and which
+# cannot work anyway from a worker whose only route is the task egress proxy.
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
+# sqlmap.py starts with `#!/usr/bin/env python`, and this image installs python3 from
+# apt without a `python` alias (the panel image carries its own /usr/local/bin/python,
+# which is why a bare symlink works there and dies here with exit 127). A two-line
+# wrapper naming the interpreter explicitly avoids depending on that alias.
+RUN set -eux; \
+    printf '%s\n' '#!/bin/sh' 'exec python3 /opt/sqlmap/sqlmap.py "$@"' \
+      > /usr/local/bin/sqlmap; \
+    chmod 0755 /usr/local/bin/sqlmap; \
+    chmod 0755 /usr/local/bin/nuclei; \
+    chmod -R a+rX /opt/sqlmap /opt/nuclei-templates; \
+    nuclei -version >/dev/null; \
+    sqlmap --version >/dev/null; \
+    hydra -h >/dev/null 2>&1 || true; \
+    command -v hydra >/dev/null; \
+    templates="$(find /opt/nuclei-templates -name '*.yaml' | wc -l)"; \
+    echo "worker nuclei templates: $templates"; \
+    test "$templates" -gt 10000
 
 # Panel's default skill dir, so ${SKILL_DIR} paths resolve for Bash run here.
 COPY skills/ /app/skills/
